@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Avance de fabricación</title>
-<!-- versión 2026-11-07f -->
+<!-- versión 2026-12-11-cliente -->
 <script src="https://components.connect.trimble.com/trimble-connect-workspace-api/index.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <style>
@@ -41,15 +41,22 @@
   details{margin-top:8px;font-size:12px} summary{cursor:pointer;color:var(--suave)}
   #listaSin,#listaDif,#listaTipos,#listaMuestra{margin-top:4px;line-height:1.5}
   input[type=text]{width:100%;padding:6px;border:2px solid var(--zinc);border-radius:6px;font:13px Arial}
+  body.cliente .interno{display:none!important}
+  .solo-cliente,.solo-interno{display:none}
+  body.cliente .solo-cliente{display:block}
+  body.es-interno .solo-interno{display:block}
+  .vista{margin:6px 0 4px;padding:6px 8px;border-radius:6px;background:#F3F5F6;font-size:12px;color:#5B6870}
   .rep{margin-top:14px;padding-top:10px;border-top:1px solid var(--zinc)}
   .rep a{display:block;margin-top:6px;font-size:12px;color:var(--acero)}
   #curva{margin-top:6px} #curva svg{width:100%;height:auto;display:block}
 </style>
 </head>
-<body>
+<body class="cliente">
 <h1>Avance de fabricación</h1>
 <div class="sub" id="sub">Conectando con el visor…</div>
 
+<div class="vista solo-cliente" id="vistaCliente">Vista de solo lectura del avance de fabricación.</div>
+<button class="btn sec solo-interno" id="btnVista" onclick="alternarVista()">Ver como cliente</button>
 <label>Medir el avance por</label>
 <div class="seg" role="group" aria-label="Medir el avance por">
   <button id="mPeso" aria-pressed="true" onclick="setMedida('peso')">Peso (t)</button>
@@ -63,8 +70,8 @@
 <div class="ley" id="ley"></div>
 <div class="hint" id="leyHint" style="display:none">Pulse una fase para resaltar sus piezas. Púlsela de nuevo para ver todos los colores.</div>
 
-<label for="modo">Cómo pintar las marcas repetidas</label>
-<select id="modo" onchange="pintar()">
+<label for="modo" class="interno">Cómo pintar las marcas repetidas</label>
+<select id="modo" class="interno" onchange="pintar()">
   <option value="prop">Proporcional (N de M piezas, torre por torre)</option>
   <option value="marca">Por marca (todas iguales según su estado)</option>
 </select>
@@ -73,18 +80,20 @@
 <button class="btn sec" onclick="restablecer()">Quitar colores</button>
 
 <div class="rep">
-  <label for="elab">Elaborado por</label>
-  <input type="text" id="elab" placeholder="Nombre y cargo">
+  <label for="elab" class="interno">Elaborado por</label>
+  <input type="text" id="elab" class="interno" placeholder="Nombre y cargo">
   <button class="btn sec" id="btnRep" onclick="generarReporte()">Generar reporte PDF</button>
   <a id="abrirRep" href="#" target="_blank" rel="noopener" style="display:none">¿No se descargó? Abrir el reporte en una pestaña nueva</a>
   <div class="hint">Acomode antes la cámara en Trimble: todas las vistas se toman desde ese ángulo.</div>
 </div>
 
 <details id="detEvo" ontoggle="if (this.open) cargarEvolucion()"><summary>Evolución semanal</summary><div id="curva"></div></details>
+<div class="interno" id="diagnosticos">
 <details id="detSin" style="display:none"><summary id="sumSin"></summary><div id="listaSin"></div></details>
 <details id="detDif" style="display:none"><summary id="sumDif"></summary><div id="listaDif"></div></details>
 <details id="detMuestra" style="display:none"><summary id="sumMuestra"></summary><div id="listaMuestra"></div></details>
 <details id="detTipos" style="display:none"><summary id="sumTipos"></summary><div id="listaTipos"></div></details>
+</div>
 <div class="msg" id="msg"></div>
 
 <script>
@@ -97,6 +106,10 @@ const PROP_PESO = ['WEIGHT', 'NETWEIGHT', 'PESO', 'PESONETO', 'GROSSWEIGHT'];   
 const EXCLUIR_CLASES = /FASTENER|BOLT|ACCESSORY|WELD|OPENING|ASSEMBLY/;  // pernos, tuercas, arandelas, soldaduras: no se cuentan ni se pintan
 const IGNORAR_CODIGOS = /^(PL|A)\d+$/;   // letreros y texto del nombre de la torre (referencias, no se fabrican)
 const REPORTE = { CLIENTE: 'ANTAMINA', PEDIDO: 'S00216', ELEMENTO: 'Torre TA45-B' };   // datos para el reporte PDF
+/* VISTA PARA EL CLIENTE: quien no entra con un correo de Electrocom ve solo el avance (sin diagnósticos ni configuración) */
+const INTERNOS = { DOMINIOS: ['electrocomingenieros.com'], CORREOS: [] };   // agregar en CORREOS los correos personales del equipo que usen Trimble
+const ELABORA_CLIENTE = 'Electrocom Ingenieros S.A.C. – Gerencia de Operaciones';   // va en el PDF que genera el cliente
+let ES_CLIENTE = true, ES_INTERNO = false;
 const LOGO_URL = 'https://jersonbautista-35.github.io/avance3d/logo.jpg';   // logo de Electrocom en la raíz del repositorio
 const GRIS = '#9AA0A6';
 const rgb = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
@@ -128,6 +141,26 @@ const fmtV = v => MEDIDA === 'peso' ? fmtT(v) : fmtN(v) + ' pzs';
 
 try { $('elab').value = localStorage.getItem('avance3d_elab') || 'Jerson Bautista – Gerente de Operaciones'; } catch (x) { $('elab').value = 'Jerson Bautista – Gerente de Operaciones'; }
 
+/* decide la vista según el correo del usuario de Trimble; si no se puede saber, queda la vista de cliente */
+async function identificarUsuario() {
+  try {
+    const u = await API.user.getUser();
+    const correo = String((u && u.email) || '').trim().toLowerCase();
+    const dominio = correo.split('@')[1] || '';
+    ES_INTERNO = INTERNOS.DOMINIOS.includes(dominio) || INTERNOS.CORREOS.map(c => c.toLowerCase()).includes(correo);
+  } catch (x) { ES_INTERNO = false; }
+  document.body.classList.toggle('es-interno', ES_INTERNO);
+  aplicarVista(!ES_INTERNO);
+}
+function aplicarVista(cliente) {
+  ES_CLIENTE = cliente;
+  document.body.classList.toggle('cliente', cliente);
+  $('btnVista').textContent = cliente ? 'Volver a la vista interna' : 'Ver como cliente';
+  $('vistaCliente').textContent = 'Vista de solo lectura del avance de fabricación · ' + REPORTE.CLIENTE + ' · Pedido ' + REPORTE.PEDIDO + '.';
+  if (cliente) $('modo').value = 'prop';
+}
+function alternarVista() { if (ES_INTERNO) aplicarVista(!ES_CLIENTE); }
+
 (async function iniciar() {
   if (window.parent === window) { $('sub').textContent = 'Abra esta página como extensión dentro de Trimble Connect.'; return; }
   const aviso = setTimeout(() => {
@@ -138,6 +171,7 @@ try { $('elab').value = localStorage.getItem('avance3d_elab') || 'Jerson Bautist
       if (evento === 'viewer.onModelStateChanged') { PIEZAS = null; }
     }, 30000);
     clearTimeout(aviso);
+    await identificarUsuario();
     $('sub').textContent = 'Conectado. Cargue el modelo y pulse Actualizar.';
     $('btnAct').disabled = false;
     actualizar();
@@ -357,7 +391,7 @@ function mostrarResumen() {
       const usados = Object.entries(PESO_MODELO.uso).map(([k, v]) => `${k} (${fmtN(v)})`).join(', ');
       fuente = 'Peso según el modelo: ' + usados + '.' + (PESO_MODELO.sinPeso ? ` ${fmtN(PESO_MODELO.sinPeso)} piezas sin peso, no suman.` : '');
     }
-  } else if (!kgTotal) fuente = 'El modelo no trae peso (' + PROP_PESO.join(' / ') + '); solo se puede medir por piezas. Revise abajo «Propiedades de una pieza de ejemplo».';
+  } else if (!kgTotal) fuente = 'El modelo no trae peso (' + PROP_PESO.join(' / ') + '); solo se puede medir por piezas.' + (ES_CLIENTE ? '' : ' Revise abajo «Propiedades de una pieza de ejemplo».');
   $('fuente').textContent = fuente;
 
   if (RESUMEN.sinDatos.length) {
@@ -540,8 +574,8 @@ function ponerImagen(doc, img, x, y, w, h) {
 async function generarReporte() {
   if (!PIEZAS || !DATOS || !RESUMEN) { msg('Primero pulse Actualizar avance.', true); return; }
   if (!window.jspdf) { msg('No se pudo cargar el generador de PDF. Recargue el panel con Ctrl+F5.', true); return; }
-  const elab = $('elab').value.trim();
-  try { localStorage.setItem('avance3d_elab', elab); } catch (x) {}
+  const elab = ES_CLIENTE ? ELABORA_CLIENTE : $('elab').value.trim();
+  if (!ES_CLIENTE) { try { localStorage.setItem('avance3d_elab', elab); } catch (x) {} }
   $('btnRep').disabled = true; $('btnAct').disabled = true; $('abrirRep').style.display = 'none';
   const filtroPrevio = FILTRO;
   try {
