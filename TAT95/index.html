@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Avance de fabricación</title>
-<!-- versión 2026-12-11-cliente -->
+<!-- versión 2026-12-11-cliente-b -->
 <script src="https://components.connect.trimble.com/trimble-connect-workspace-api/index.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <style>
@@ -168,13 +168,16 @@ function alternarVista() { if (ES_INTERNO) aplicarVista(!ES_CLIENTE); }
   }, 40000);
   try {
     API = await TrimbleConnectWorkspace.connect(window.parent, (evento) => {
-      if (evento === 'viewer.onModelStateChanged') { PIEZAS = null; }
+      if (evento === 'viewer.onModelStateChanged') {   // se cargó o quitó un modelo: se vuelve a leer solo
+        PIEZAS = null; clearTimeout(CAMBIO);
+        CAMBIO = setTimeout(() => { INTENTOS = 0; actualizar(true); }, 2500);
+      }
     }, 30000);
     clearTimeout(aviso);
     await identificarUsuario();
     $('sub').textContent = 'Conectado. Cargue el modelo y pulse Actualizar.';
     $('btnAct').disabled = false;
-    actualizar();
+    actualizar(true);
   } catch (e) { clearTimeout(aviso); $('sub').textContent = 'No se pudo conectar con el visor: ' + e; }
 })();
 
@@ -267,16 +270,27 @@ function describirFase(f, i) {
 /* peso unitario: el del LISTADO si estado.json lo trae ("pesos"), si no el del modelo */
 const pesoDe = (cod, o) => (DATOS && DATOS.pesos && DATOS.pesos[cod] > 0) ? DATOS.pesos[cod] : o.peso;
 
-async function actualizar() {
+/* al abrir el panel el modelo puede estar cargando: se reintenta hasta 90 s antes de mostrar el aviso */
+let REINTENTO = null, INTENTOS = 0, CAMBIO = null;
+function esperarModelo() {
+  clearTimeout(REINTENTO);
+  if (INTENTOS++ < 30) { msg('Esperando que termine de cargar el modelo…'); REINTENTO = setTimeout(() => actualizar(true), 3000); return true; }
+  return false;
+}
+
+async function actualizar(auto) {
+  if (auto !== true) { INTENTOS = 0; clearTimeout(REINTENTO); }
   $('btnAct').disabled = true;
   try {
     if (!PIEZAS) {
       msg('Leyendo las piezas del modelo…');
       const r = await leerPiezasDelModelo();
+      if (!r.total && auto === true && esperarModelo()) return;
       if (!r.total) { msg('No se encontraron piezas con la propiedad ' + PROP_CODIGO.join(' / ') + '. ¿Está cargado el modelo?', true); return; }
       PIEZAS = r.piezas;
       PESO_MODELO = { uso: r.usoPeso, sinPeso: r.sinPeso, total: r.total };
     }
+    INTENTOS = 0; clearTimeout(REINTENTO);
     msg('Leyendo el avance del registro…');
     DATOS = await leerDatos();
     ESTADOS = [{ nombre: 'Sin iniciar', color: GRIS }].concat((DATOS.fases || []).map(describirFase));
