@@ -40,6 +40,8 @@
   .err{color:#B3261E;font-weight:bold}
   details{margin-top:8px;font-size:12px} summary{cursor:pointer;color:var(--suave)}
   #listaSin,#listaDif,#listaTipos,#listaMuestra{margin-top:4px;line-height:1.5}
+  .cod{background:none;border:0;padding:0;font:inherit;color:#1E6FD9;text-decoration:underline;cursor:pointer}
+  #infoPieza{margin-top:6px;padding:6px 8px;border-left:3px solid #1E6FD9;background:#F3F6FA;font-size:11px;line-height:1.5;display:none}
   input[type=text]{width:100%;padding:6px;border:2px solid var(--zinc);border-radius:6px;font:13px Arial}
   body.cliente .interno{display:none!important}
   .solo-cliente,.solo-interno{display:none}
@@ -91,6 +93,7 @@
 <div class="interno" id="diagnosticos">
 <details id="detSin" style="display:none"><summary id="sumSin"></summary><div id="listaSin"></div></details>
 <details id="detDif" style="display:none"><summary id="sumDif"></summary><div id="listaDif"></div></details>
+<div id="infoPieza"></div>
 <details id="detMuestra" style="display:none"><summary id="sumMuestra"></summary><div id="listaMuestra"></div></details>
 <details id="detTipos" style="display:none"><summary id="sumTipos"></summary><div id="listaTipos"></div></details>
 </div>
@@ -216,7 +219,7 @@ async function leerPiezasDelModelo() {
         let kp = PROP_PESO.find(n => pesos[n] > 0), peso = kp ? pesos[kp] : 0;
         if (!kp) { kp = Object.keys(otros).find(n => otros[n] > 0); peso = kp ? otros[kp] : 0; }
         if (kp) usoPeso[kp] = (usoPeso[kp] || 0) + 1; else sinPeso++;
-        (piezas[cod] = piezas[cod] || []).push({ modelId: g.modelId, id: p.id, orden: orden, peso: peso });
+        (piezas[cod] = piezas[cod] || []).push({ modelId: g.modelId, id: p.id, orden: orden, peso: peso, info: ['PERFIL', 'LONGITUD', 'SECCION_TORRE', 'TIPO_DE_TORRE'].map(n => valores[n] == null ? '' : String(valores[n]).trim()) });
         ocultable();
         cc.usadas++;
         total++;
@@ -411,7 +414,7 @@ function mostrarResumen() {
   if (RESUMEN.sinDatos.length) {
     $('detSin').style.display = 'block';
     $('sumSin').textContent = RESUMEN.sinDatos.length + ' códigos del modelo no están en el LISTADO (se pintan gris)';
-    $('listaSin').textContent = RESUMEN.sinDatos.join(', ');
+    $('listaSin').innerHTML = RESUMEN.sinDatos.map(t => enlaceCod(t.split(' (')[0], t)).join(', ');
   } else $('detSin').style.display = 'none';
 }
 
@@ -754,7 +757,34 @@ function mostrarDiferencias() {
   dif.sort((a, b) => (b.M - b.T) - (a.M - a.T));
   $('detDif').style.display = dif.length ? 'block' : 'none';
   $('sumDif').textContent = dif.length + ' códigos con cantidad distinta (modelo vs LISTADO)';
-  $('listaDif').textContent = dif.map(x => `${x.cod}: modelo ${x.M} / LISTADO ${x.T}`).join(', ');
+  $('listaDif').innerHTML = dif.map(x => enlaceCod(x.cod, x.cod) + `: modelo ${x.M} / LISTADO ${x.T}`).join(', ');
+}
+
+/* ===================== UBICAR UNA PIEZA POR CÓDIGO ===================== */
+const escH = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function enlaceCod(cod, texto) {
+  return `<button class="cod" title="Ubicar en el modelo" onclick="ubicar(decodeURIComponent('${encodeURIComponent(cod).replace(/'/g, '%27')}'))">${escH(texto)}</button>`;
+}
+
+/* selecciona todas las piezas de un código, acerca la cámara y muestra perfil, longitud, sección y torre */
+async function ubicar(cod) {
+  const arr = PIEZAS && PIEZAS[cod];
+  if (!arr || !arr.length) { msg('El código ' + cod + ' no está en el modelo cargado.', true); return; }
+  const porModelo = {};
+  arr.forEach(o => (porModelo[o.modelId] = porModelo[o.modelId] || []).push(o.id));
+  const sel = { modelObjectIds: Object.entries(porModelo).map(([modelId, ids]) => ({ modelId, objectRuntimeIds: ids })) };
+  try {
+    await API.viewer.setSelection(sel, 'set');
+    await API.viewer.setCamera(sel, { animationTime: 800 });
+    const grupos = {};
+    arr.forEach(o => { const [perfil, largo, seccion, torre] = o.info || []; const k = [torre, seccion, perfil, largo ? largo + ' mm' : ''].filter(Boolean).join(' · ') || 'sin atributos'; grupos[k] = (grupos[k] || 0) + 1; });
+    const d = DATOS && DATOS.piezas[cod];
+    $('infoPieza').innerHTML = `<b>${escH(cod)}</b>: ${arr.length} pieza(s) en el modelo` + (d ? ` · ${d[0]} en el LISTADO` : ' · no está en el LISTADO') +
+      '<br>' + Object.entries(grupos).map(([k, n]) => `${n} × ${escH(k)}`).join('<br>') +
+      '<br><span style="color:#5B6870">Quedan seleccionadas en el visor. Pulse Esc o haga clic en un espacio vacío para soltarlas.</span>';
+    $('infoPieza').style.display = 'block';
+    msg('');
+  } catch (e) { msg('No se pudo ubicar ' + cod + ': ' + (e.message || e), true); }
 }
 
 async function restablecer() {
